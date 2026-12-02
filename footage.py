@@ -81,7 +81,7 @@ def _download(url: str, dest_dir: Path, prefix: str, ext: str = ".mp4") -> Path:
         return path
     started, size = time.monotonic(), 0
     tmp = path.with_suffix(".part")
-    with requests.get(url, stream=True, timeout=(15, 30), headers=UA) as r:
+    with _polite_get(url, stream=True, timeout=(15, 30)) as r:
         r.raise_for_status()
         with open(tmp, "wb") as f:
             for chunk in r.iter_content(1 << 20):
@@ -167,13 +167,42 @@ def search_pixabay_photos(query, n, orientation):
     return out
 
 
+# Wikimedia rate-limits busy shared IPs such as GitHub's runners (HTTP 429). Space requests out and,
+# when told to slow down, wait and retry instead of treating the place as having no footage.
+_WIKI_GAP = 1.0  # seconds between Wikimedia requests
+_wiki_last = 0.0
+
+
+def _polite_get(url, retries=5, **kw):
+    global _wiki_last
+    wiki = "wikimedia.org" in url
+    kw.setdefault("headers", UA)
+    for attempt in range(retries + 1):
+        if wiki:
+            wait = _wiki_last + _WIKI_GAP - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            _wiki_last = time.monotonic()
+        r = requests.get(url, **kw)
+        if r.status_code not in (429, 503) or attempt == retries:
+            return r
+        try:
+            delay = float(r.headers.get("Retry-After", ""))
+        except ValueError:
+            delay = 0
+        delay = min(max(delay, 5 * 2 ** attempt), 90)  # 5, 10, 20, 40, 80 s
+        r.close()
+        print(f"    rate-limited by {url.split('/')[2]} - waiting {delay:.0f}s", flush=True)
+        time.sleep(delay)
+
+
 _NOT_PHOTOS = ("map", "plan", "logo", "diagram", "coat of arms", "stamp", "flag", "drawing", "painting",
                "sketch", "ticket", "sign", "chart", "svg")
 
 
 def search_wikimedia_photos(query, n, target_w):
     """CC0 / public domain / CC BY photos from Wikimedia Commons (share-alike ones are skipped)."""
-    r = requests.get("https://commons.wikimedia.org/w/api.php", headers=UA, timeout=30, params={
+    r = _polite_get("https://commons.wikimedia.org/w/api.php", timeout=30, params={
         "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
         "gsrsearch": f"filetype:bitmap {query}", "gsrlimit": 50,
         "prop": "imageinfo", "iiprop": "url|size|extmetadata", "iiurlwidth": max(1920, target_w)})
@@ -209,7 +238,7 @@ def _commercial_ok(lic: str) -> bool:
 
 def search_wikimedia(query, n, target_w):
     """Free-licence travel videos from Wikimedia Commons (official API, works from GitHub servers)."""
-    r = requests.get("https://commons.wikimedia.org/w/api.php", headers=UA, timeout=30, params={
+    r = _polite_get("https://commons.wikimedia.org/w/api.php", timeout=30, params={
         "action": "query", "format": "json", "generator": "search", "gsrnamespace": 6,
         "gsrsearch": f"filetype:video {query}", "gsrlimit": 12,
         "prop": "videoinfo", "viprop": "url|size|mime|extmetadata|derivatives"})
