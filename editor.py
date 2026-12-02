@@ -12,6 +12,7 @@ import textwrap
 from pathlib import Path
 
 from media import duration, ffmpeg
+from thumbnail import make_thumbnail
 
 FPS = 30
 PAD = 0.6  # seconds of breathing room after each narration block
@@ -195,12 +196,18 @@ def build_video(plan, spot_clips, voices, credits, settings, work: Path, out_dir
     rng = random.Random(plan.city + out_dir.name)
     used = {}  # footage already shown, shared by all sections
     segments = []
-    thumb_src = work / "thumb_src.jpg"
+    thumb_frames = []  # candidate frames from each place; the most striking one becomes the thumbnail
 
     def section(clips, voice, overlays, tag):
         cuts = make_cuts(clips, duration(voice) + PAD, settings, work, tag, rng, used)
-        if not thumb_src.exists() and tag.startswith("s"):  # first place's first shot -> thumbnail
-            ffmpeg(["-ss", "1", "-i", cuts[0], "-frames:v", "1", "-q:v", "2", thumb_src])
+        if tag.startswith("s") and len(thumb_frames) < 24:
+            for k, c in enumerate(cuts[:3]):  # before titles are drawn on, so the frames are clean
+                f = work / f"thumb_{tag}_{k}.jpg"
+                try:
+                    ffmpeg(["-ss", "1", "-i", c, "-frames:v", "1", "-q:v", "2", f])
+                    thumb_frames.append(f)
+                except RuntimeError:
+                    pass
         segments.append(make_segment(cuts, voice, overlays, work, tag, settings))
         for c in cuts:  # free disk space as we go (long videos have hundreds of shots)
             c.unlink(missing_ok=True)
@@ -261,10 +268,11 @@ def build_video(plan, spot_clips, voices, credits, settings, work: Path, out_dir
     joined.unlink(missing_ok=True)
 
     # Thumbnail
-    if thumb_src.exists():
-        tt = _write_text(work, "t_thumb.txt", _wrap(plan.city.upper(), W, min(W, H), 0.16))
-        ffmpeg(["-i", thumb_src.name, "-frames:v", "1",
-                "-vf", f"drawtext=fontfile=font.ttf:textfile={tt}:expansion=none:fontsize={int(min(W, H) * 0.16)}:"
-                       f"fontcolor=yellow:borderw=8:bordercolor=black:x=(w-tw)/2:y=h-th-h*0.12",
-                "-q:v", "2", (out_dir / "thumbnail.jpg").resolve()], cwd=work)
+    try:
+        make_thumbnail(thumb_frames, plan.city, getattr(plan, "thumb_text", ""), num, out_dir / "thumbnail.jpg",
+                       size=(1080, 1920) if H > W else (1280, 720), log=log)
+    except Exception as e:  # a missing thumbnail must never cost the whole video
+        log(f"  ! thumbnail failed: {e}")
+    for f in thumb_frames:
+        f.unlink(missing_ok=True)
     return final

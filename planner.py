@@ -56,6 +56,7 @@ class VideoPlan(BaseModel):
     description: str
     tags: list[str]
     hashtags: list[str] = []
+    thumb_text: str = ""
     broll_terms: list[str] = []
     short_title: str = ""
     short_hook: str = ""
@@ -126,6 +127,11 @@ class _Script(BaseModel):
     hashtags: list[str] = Field(description="4-6 hashtags people actually search, most important first, "
                                             "no spaces, e.g. ['#Jaipur', '#JaipurTour', '#Rajasthan', "
                                             "'#JaipurInTelugu', '#HawaMahal']. Only real, relevant ones")
+    thumb_text: str = Field(
+        description="Thumbnail hook in ENGLISH CAPITALS, 2-4 words, max 22 characters, shown above the big place "
+                    "name: curiosity, emotion or budget angle that makes people click, e.g. 'DON'T MISS THIS!', "
+                    "'BUDGET TRIP GUIDE', 'WORTH THE HYPE?', 'SECRET SPOTS!', 'FIRST TIME HERE?'. Letters, digits, "
+                    "spaces and ! ? ' only. Never repeat the place name")
     broll_terms: list[str] = Field(
         description="8-12 short English search phrases for general footage of the destination, no single landmark: "
                     "streets, local food, markets, transport, skyline, sunset, nature, people, e.g. "
